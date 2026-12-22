@@ -1,0 +1,8 @@
+{
+  "name": "Remix Финансы",
+  "description": "Учёт личных финансов по месяцам с группами расходов, недельным бюджетом и общим сводом",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

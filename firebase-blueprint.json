@@ -1,0 +1,265 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account metadata and one-time initial sample seeding flag.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase Auth UID."
+        },
+        "sampleSeeded": {
+          "type": "boolean",
+          "description": "Whether the initial Excel sample month was already seeded for this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "sampleSeeded", "createdAt", "updatedAt"]
+    },
+    "MonthBudget": {
+      "title": "MonthBudget",
+      "description": "Monthly personal finance section with denormalized totals for the cross-month summary tab.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable Russian month title, e.g. Январь 2027."
+        },
+        "year": {
+          "type": "integer",
+          "description": "Four-digit calendar year (2000..2100)."
+        },
+        "monthNumber": {
+          "type": "integer",
+          "description": "Calendar month number (1..12)."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Numeric sort key year * 100 + monthNumber."
+        },
+        "totalIncome": {
+          "type": "number",
+          "description": "Sum of all income entries in this month."
+        },
+        "totalPlannedExpense": {
+          "type": "number",
+          "description": "Sum of plannedAmount across all expense rows in this month."
+        },
+        "totalPaidExpense": {
+          "type": "number",
+          "description": "Sum of paidAmount across all expense rows in this month."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "year",
+        "monthNumber",
+        "sortOrder",
+        "totalIncome",
+        "totalPlannedExpense",
+        "totalPaidExpense",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IncomeEntry": {
+      "title": "IncomeEntry",
+      "description": "Manual income line item inside a monthly budget section.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Income label, e.g. ЗП за ноябрь or Премия."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Income amount in rubles (>= 0)."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Display ordering index."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "title", "amount", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "ExpenseEntry": {
+      "title": "ExpenseEntry",
+      "description": "Expense row in the main monthly ledger. Supports SIMPLE, ITEMIZED (e.g. Ozon), and WEEKLY groups.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Expense name."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["SIMPLE", "ITEMIZED", "WEEKLY"],
+          "description": "Expense row type determining drill-down behavior."
+        },
+        "plannedAmount": {
+          "type": "number",
+          "description": "Planned budget amount for this row."
+        },
+        "paidAmount": {
+          "type": "number",
+          "description": "Actual paid amount for this row."
+        },
+        "weekCount": {
+          "type": "integer",
+          "description": "Number of weeks (1..12) for WEEKLY expenses, 0 otherwise."
+        },
+        "weeklyBudget": {
+          "type": "number",
+          "description": "Per-week budget limit for WEEKLY expenses, 0 otherwise."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Display ordering index."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "kind",
+        "plannedAmount",
+        "paidAmount",
+        "weekCount",
+        "weeklyBudget",
+        "orderIndex",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseSubItem": {
+      "title": "ExpenseSubItem",
+      "description": "Nested line item inside an ITEMIZED (e.g. Ozon) or WEEKLY expense group.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "expenseId": {
+          "type": "string",
+          "description": "Parent expense document ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Sub-item name."
+        },
+        "plannedAmount": {
+          "type": "number",
+          "description": "For ITEMIZED: planned cost. For WEEKLY: purchase amount."
+        },
+        "paidAmount": {
+          "type": "number",
+          "description": "For ITEMIZED: paid amount. For WEEKLY: equals purchase amount."
+        },
+        "weekNumber": {
+          "type": "integer",
+          "description": "1..weekCount for WEEKLY expenses, 0 for ITEMIZED expenses."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Display ordering index."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "expenseId",
+        "title",
+        "plannedAmount",
+        "paidAmount",
+        "weekNumber",
+        "orderIndex",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user metadata and initial sample seeding flag."
+    },
+    "/users/{userId}/months/{monthId}": {
+      "schema": { "$ref": "#/entities/MonthBudget" },
+      "description": "Monthly budget documents owned by the user."
+    },
+    "/users/{userId}/months/{monthId}/incomes/{incomeId}": {
+      "schema": { "$ref": "#/entities/IncomeEntry" },
+      "description": "Income entries inside a monthly budget."
+    },
+    "/users/{userId}/months/{monthId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseEntry" },
+      "description": "Simple and grouped expense rows inside a monthly budget."
+    },
+    "/users/{userId}/months/{monthId}/expenses/{expenseId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ExpenseSubItem" },
+      "description": "Nested items inside itemized (Ozon) or weekly expense groups."
+    }
+  }
+}

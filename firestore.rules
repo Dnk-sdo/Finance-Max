@@ -1,0 +1,265 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared hardened helpers ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidAmount(val) {
+      return (val is int || val is float) && val >= 0 && val <= 1000000000;
+    }
+
+    function isValidOrderIndex(val) {
+      return val is int && val >= 0 && val <= 100000;
+    }
+
+    // ---- Entity validators ----
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.sampleSeeded is bool &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidMonthBudget(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.year is int && data.year >= 2000 && data.year <= 2100 &&
+             data.monthNumber is int && data.monthNumber >= 1 && data.monthNumber <= 12 &&
+             data.sortOrder is int && data.sortOrder >= 200001 && data.sortOrder <= 210012 &&
+             isValidAmount(data.totalIncome) &&
+             isValidAmount(data.totalPlannedExpense) &&
+             isValidAmount(data.totalPaidExpense) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidIncomeEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             isValidAmount(data.amount) &&
+             isValidOrderIndex(data.orderIndex) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidExpenseEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.kind is string && data.kind in ['SIMPLE', 'ITEMIZED', 'WEEKLY'] &&
+             isValidAmount(data.plannedAmount) &&
+             isValidAmount(data.paidAmount) &&
+             data.weekCount is int && data.weekCount >= 0 && data.weekCount <= 12 &&
+             isValidAmount(data.weeklyBudget) &&
+             isValidOrderIndex(data.orderIndex) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidExpenseSubItem(data, userId, expenseId) {
+      return data.userId is string && data.userId == userId &&
+             data.expenseId is string && data.expenseId == expenseId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             isValidAmount(data.plannedAmount) &&
+             isValidAmount(data.paidAmount) &&
+             data.weekNumber is int && data.weekNumber >= 0 && data.weekNumber <= 12 &&
+             isValidOrderIndex(data.orderIndex) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    // ---- Collection rules ----
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'sampleSeeded', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'sampleSeeded', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['sampleSeeded', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Monthly budgets
+      match /months/{monthId} {
+        allow get: if isOwner(userId) && isValidId(monthId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(monthId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'year', 'monthNumber', 'sortOrder',
+                           'totalIncome', 'totalPlannedExpense', 'totalPaidExpense',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'year', 'monthNumber', 'sortOrder',
+                           'totalIncome', 'totalPlannedExpense', 'totalPaidExpense',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidMonthBudget(incoming(), userId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(monthId) &&
+                         isValidMonthBudget(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'year', 'monthNumber', 'sortOrder',
+                           'totalIncome', 'totalPlannedExpense', 'totalPaidExpense',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(monthId);
+
+        // Income entries inside a month
+        match /incomes/{incomeId} {
+          allow get: if isOwner(userId) && isValidId(monthId) && isValidId(incomeId);
+          allow list: if isOwner(userId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(monthId) &&
+                           isValidId(incomeId) &&
+                           incoming().keys().hasAll([
+                             'userId', 'title', 'amount', 'orderIndex', 'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'userId', 'title', 'amount', 'orderIndex', 'createdAt', 'updatedAt'
+                           ]) &&
+                           isValidIncomeEntry(incoming(), userId) &&
+                           isValidTimestamp(incoming().createdAt) &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/months/$(monthId));
+
+          allow update: if isOwner(userId) &&
+                           isValidId(monthId) &&
+                           isValidId(incomeId) &&
+                           isValidIncomeEntry(incoming(), userId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'amount', 'orderIndex', 'updatedAt'
+                           ]);
+
+          allow delete: if isOwner(userId) && isValidId(monthId) && isValidId(incomeId);
+        }
+
+        // Expense rows inside a month
+        match /expenses/{expenseId} {
+          allow get: if isOwner(userId) && isValidId(monthId) && isValidId(expenseId);
+          allow list: if isOwner(userId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(monthId) &&
+                           isValidId(expenseId) &&
+                           incoming().keys().hasAll([
+                             'userId', 'title', 'kind', 'plannedAmount', 'paidAmount',
+                             'weekCount', 'weeklyBudget', 'orderIndex', 'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'userId', 'title', 'kind', 'plannedAmount', 'paidAmount',
+                             'weekCount', 'weeklyBudget', 'orderIndex', 'createdAt', 'updatedAt'
+                           ]) &&
+                           isValidExpenseEntry(incoming(), userId) &&
+                           isValidTimestamp(incoming().createdAt) &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/months/$(monthId));
+
+          allow update: if isOwner(userId) &&
+                           isValidId(monthId) &&
+                           isValidId(expenseId) &&
+                           isValidExpenseEntry(incoming(), userId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'kind', 'plannedAmount', 'paidAmount',
+                             'weekCount', 'weeklyBudget', 'orderIndex', 'updatedAt'
+                           ]);
+
+          allow delete: if isOwner(userId) && isValidId(monthId) && isValidId(expenseId);
+
+          // Nested sub-items for ITEMIZED (Ozon) and WEEKLY expenses
+          match /items/{itemId} {
+            allow get: if isOwner(userId) && isValidId(monthId) && isValidId(expenseId) && isValidId(itemId);
+            allow list: if isOwner(userId);
+
+            allow create: if isOwner(userId) &&
+                             isValidId(monthId) &&
+                             isValidId(expenseId) &&
+                             isValidId(itemId) &&
+                             incoming().keys().hasAll([
+                               'userId', 'expenseId', 'title', 'plannedAmount', 'paidAmount',
+                               'weekNumber', 'orderIndex', 'createdAt', 'updatedAt'
+                             ]) &&
+                             incoming().keys().hasOnly([
+                               'userId', 'expenseId', 'title', 'plannedAmount', 'paidAmount',
+                               'weekNumber', 'orderIndex', 'createdAt', 'updatedAt'
+                             ]) &&
+                             isValidExpenseSubItem(incoming(), userId, expenseId) &&
+                             isValidTimestamp(incoming().createdAt) &&
+                             isValidTimestamp(incoming().updatedAt) &&
+                             existsAfter(/databases/$(database)/documents/users/$(userId)/months/$(monthId)/expenses/$(expenseId));
+
+            allow update: if isOwner(userId) &&
+                             isValidId(monthId) &&
+                             isValidId(expenseId) &&
+                             isValidId(itemId) &&
+                             isValidExpenseSubItem(incoming(), userId, expenseId) &&
+                             incoming().userId == existing().userId &&
+                             incoming().expenseId == existing().expenseId &&
+                             incoming().createdAt == existing().createdAt &&
+                             isValidTimestamp(incoming().updatedAt) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'title', 'plannedAmount', 'paidAmount', 'weekNumber', 'orderIndex', 'updatedAt'
+                             ]);
+
+            allow delete: if isOwner(userId) && isValidId(monthId) && isValidId(expenseId) && isValidId(itemId);
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Финансы</string>
+    <string name="nav_month">Месяцы</string>
+    <string name="nav_summary">Свод</string>
+    <string name="nav_meters">Счётчики</string>
+    <string name="new_month">Новый месяц</string>
+    <string name="add_income">Добавить доход</string>
+    <string name="add_expense">Добавить расход</string>
+    <string name="add_item">Добавить пункт</string>
+    <string name="save">Сохранить</string>
+    <string name="cancel">Отмена</string>
+    <string name="delete">Удалить</string>
+    <string name="edit">Изменить</string>
+    <string name="back">Назад</string>
+    <string name="retry">Повторить</string>
+    <string name="col_item">Статья</string>
+    <string name="col_planned">План</string>
+    <string name="col_paid">Оплачено</string>
+    <string name="col_remaining">Остаток</string>
+    <string name="total_income">Доходы</string>
+    <string name="total_expenses">Расходы</string>
+    <string name="remaining_expenses">Остаток расходов</string>
+    <string name="remaining_income_after_plan">Остаток доходов</string>
+    <string name="remaining_on_hand">Остаток на руках</string>
+    <string name="meters_title">Счётчики воды</string>
+    <string name="meters_cold">ХВС</string>
+    <string name="meters_hot">ГВС</string>
+    <string name="meters_hot_dek">ГВС ДЭК</string>
+    <string name="meters_copy">Скопировать</string>
+</resources>
