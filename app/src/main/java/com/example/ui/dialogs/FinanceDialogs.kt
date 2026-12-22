@@ -54,7 +54,7 @@ import com.example.data.ExpenseKind
 import com.example.data.ExpenseSubItem
 import com.example.data.IncomeEntry
 import com.example.data.MonthBudget
-import com.example.data.RUSSIAN_MONTHS
+import java.util.Calendar
 
 @Composable
 fun CreateMonthDialog(
@@ -63,10 +63,9 @@ fun CreateMonthDialog(
     onDismiss: () -> Unit,
     onCreate: (year: Int, monthNumber: Int, copyFromMonthId: String?) -> Unit
 ) {
-    val defaultYear = sourceMonth?.let {
-        if (it.monthNumber >= 12L) it.year.toInt() + 1 else it.year.toInt()
-    } ?: 2027
-    val defaultMonth = sourceMonth?.let {
+    val latestAdded = existingMonths.maxByOrNull { it.sortOrder } ?: sourceMonth
+    val defaultYear = latestAdded?.year?.toInt() ?: Calendar.getInstance().get(Calendar.YEAR)
+    val defaultMonth = latestAdded?.let {
         if (it.monthNumber >= 12L) 1 else it.monthNumber.toInt() + 1
     } ?: 1
 
@@ -83,39 +82,16 @@ fun CreateMonthDialog(
         title = { Text("Новый месяц") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Год",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                YearDropdownField(
+                    selectedYear = selectedYear,
+                    onYearSelected = { selectedYear = it },
+                    testTagPrefix = "create_month_year"
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    listOf(2026, 2027, 2028).forEach { yr ->
-                        FilterChip(
-                            selected = selectedYear == yr,
-                            onClick = { selectedYear = yr },
-                            label = { Text(yr.toString()) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "Месяц",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                MonthDropdownField(
+                    selectedMonth = selectedMonth,
+                    onMonthSelected = { selectedMonth = it },
+                    testTagPrefix = "create_month_month"
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items((1..12).toList()) { num ->
-                        FilterChip(
-                            selected = selectedMonth == num,
-                            onClick = { selectedMonth = num },
-                            label = { Text(RUSSIAN_MONTHS[num - 1]) }
-                        )
-                    }
-                }
 
                 if (sourceMonth != null) {
                     Row(

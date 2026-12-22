@@ -4,16 +4,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -34,6 +37,122 @@ import com.example.data.MeterConfig
 import com.example.data.RUSSIAN_MONTHS
 import com.example.data.WaterFormat
 import com.example.data.WaterMeterComputedRow
+import java.util.Calendar
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun YearDropdownField(
+    selectedYear: Int,
+    onYearSelected: (Int) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val years = remember(selectedYear) {
+        (minOf(2025, selectedYear)..maxOf(2040, selectedYear)).toList()
+    }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = selectedYear.toString(),
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("Год") },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
+            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+            modifier = Modifier
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth()
+                .testTag("${testTagPrefix}_dropdown")
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp)
+        ) {
+            years.forEach { yr ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = yr.toString(),
+                            fontWeight = if (yr == selectedYear) FontWeight.Bold else FontWeight.Normal
+                        )
+                    },
+                    onClick = {
+                        onYearSelected(yr)
+                        expanded = false
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                    modifier = Modifier.testTag("${testTagPrefix}_option_$yr")
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MonthDropdownField(
+    selectedMonth: Int,
+    onMonthSelected: (Int) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = RUSSIAN_MONTHS.getOrElse(selectedMonth - 1) { RUSSIAN_MONTHS.first() }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = selectedLabel,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text("Месяц") },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
+            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+            modifier = Modifier
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth()
+                .testTag("${testTagPrefix}_dropdown")
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp)
+        ) {
+            RUSSIAN_MONTHS.forEachIndexed { index, monthName ->
+                val monthNumber = index + 1
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = monthName,
+                            fontWeight = if (monthNumber == selectedMonth) FontWeight.Bold else FontWeight.Normal
+                        )
+                    },
+                    onClick = {
+                        onMonthSelected(monthNumber)
+                        expanded = false
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                    modifier = Modifier.testTag("${testTagPrefix}_option_$monthNumber")
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun AddMeterMonthDialog(
@@ -42,10 +161,8 @@ fun AddMeterMonthDialog(
     onDismiss: () -> Unit,
     onSave: (year: Int, monthNumber: Int, coldReading: Double, hotReading: Double) -> Unit
 ) {
-    val latest = existingRows.firstOrNull()?.reading
-    val defaultYear = latest?.let {
-        if (it.monthNumber >= 12) it.year + 1 else it.year
-    } ?: 2027
+    val latest = existingRows.maxByOrNull { it.reading.sortOrder }?.reading
+    val defaultYear = latest?.year ?: Calendar.getInstance().get(Calendar.YEAR)
     val defaultMonth = latest?.let {
         if (it.monthNumber >= 12) 1 else it.monthNumber + 1
     } ?: 1
@@ -77,39 +194,16 @@ fun AddMeterMonthDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
-                Text(
-                    text = "Год",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                YearDropdownField(
+                    selectedYear = selectedYear,
+                    onYearSelected = { selectedYear = it },
+                    testTagPrefix = "dialog_meter_year"
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    listOf(2025, 2026, 2027, 2028).forEach { yr ->
-                        FilterChip(
-                            selected = selectedYear == yr,
-                            onClick = { selectedYear = yr },
-                            label = { Text(yr.toString(), maxLines = 1) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "Месяц",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                MonthDropdownField(
+                    selectedMonth = selectedMonth,
+                    onMonthSelected = { selectedMonth = it },
+                    testTagPrefix = "dialog_meter_month"
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items((1..12).toList()) { num ->
-                        FilterChip(
-                            selected = selectedMonth == num,
-                            onClick = { selectedMonth = num },
-                            label = { Text(RUSSIAN_MONTHS[num - 1]) }
-                        )
-                    }
-                }
 
                 if (existingForMonth != null) {
                     Text(
