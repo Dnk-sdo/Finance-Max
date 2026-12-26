@@ -137,7 +137,7 @@ class FinanceRepository(
             val totalPlanned = sourceExpenses.sumOf { exp ->
                 when (ExpenseKind.safeParse(exp.kind)) {
                     ExpenseKind.WEEKLY -> exp.weekCount * exp.weeklyBudget
-                    ExpenseKind.ITEMIZED -> 0.0
+                    ExpenseKind.ITEMIZED, ExpenseKind.AMOUNTS -> 0.0
                     ExpenseKind.SIMPLE -> exp.plannedAmount
                 }
             }
@@ -179,7 +179,7 @@ class FinanceRepository(
                         val kind = ExpenseKind.safeParse(exp.kind)
                         val plannedCopy = when (kind) {
                             ExpenseKind.WEEKLY -> exp.weekCount * exp.weeklyBudget
-                            ExpenseKind.ITEMIZED -> 0.0
+                            ExpenseKind.ITEMIZED, ExpenseKind.AMOUNTS -> 0.0
                             ExpenseKind.SIMPLE -> exp.plannedAmount
                         }
                         ExpenseEntity(
@@ -277,7 +277,7 @@ class FinanceRepository(
         val safeWeeklyBudget = if (kind == ExpenseKind.WEEKLY) weeklyBudget.coerceIn(0.0, 1_000_000_000.0) else 0.0
         val safePlanned = when (kind) {
             ExpenseKind.WEEKLY -> safeWeekCount * safeWeeklyBudget
-            ExpenseKind.ITEMIZED -> 0.0
+            ExpenseKind.ITEMIZED, ExpenseKind.AMOUNTS -> 0.0
             ExpenseKind.SIMPLE -> plannedAmount.coerceIn(0.0, 1_000_000_000.0)
         }
         val safePaid = if (kind == ExpenseKind.SIMPLE) paidAmount.coerceIn(0.0, 1_000_000_000.0) else 0.0
@@ -378,6 +378,152 @@ class FinanceRepository(
         }
     }
 
+    suspend fun mergeExpensesIntoGroup(
+        monthId: String,
+        expenseIds: List<String>,
+        newGroupTitle: String?,
+        targetGroupId: String?
+    ): Result<String> = safeCall {
+        val uniqueIds = expenseIds.distinct()
+        require(uniqueIds.isNotEmpty()) { "Выберите статьи для объединения" }
+        val isIntoExisting = !targetGroupId.isNullOrBlank()
+        if (!isIntoExisting) {
+            require(uniqueIds.size >= 2) { "Выберите хотя бы 2 статьи" }
+            require(!newGroupTitle.isNullOrBlank()) { "Введите название группы" }
+        } else {
+            require(targetGroupId !in uniqueIds) { "Нельзя объединить группу саму в себя" }
+        }
+
+        val now = System.currentTimeMillis()
+        var resultGroupId = ""
+
+        db.withTransaction {
+            val allMonthExpenses = dao.getExpensesOnce(monthId)
+            val selected = allMonthExpenses.filter { it.id in uniqueIds }
+            require(selected.isNotEmpty()) { "Выбранные статьи не найдены" }
+            require(selected.none { ExpenseKind.safeParse(it.kind) == ExpenseKind.WEEKLY }) {
+                "Еженедельные группы нельзя объединить"
+            }
+            if (!isIntoExisting) {
+                require(selected.size >= 2) { "Выберите хотя бы 2 статьи" }
+            }
+
+            val existingTarget = if (isIntoExisting) {
+                val target = dao.getExpenseById(targetGroupId!!)
+                    ?: throw IllegalStateException("Целевая группа не найдена")
+                require(target.monthId == monthId && ExpenseKind.safeParse(target.kind) == ExpenseKind.ITEMIZED) {
+                    "Выбранная группа недоступна"
+                }
+                target
+            } else null
+
+            val finalGroupId = if (existingTarget != null) {
+                existingTarget.id
+            } else {
+                val createdId = newId("exp")
+                val insertOrder = selected.minOf { it.orderIndex }
+                dao.insertExpense(
+                    ExpenseEntity(
+                        id = createdId,
+                        monthId = monthId,
+                        title = newGroupTitle!!.trim().take(120),
+                        kind = ExpenseKind.ITEMIZED.name,
+                        plannedAmount = 0.0,
+                        paidAmount = 0.0,
+                        weekCount = 0L,
+                        weeklyBudget = 0.0,
+                        orderIndex = insertOrder,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+                createdId
+            }
+
+            val startingOrder = if (existingTarget != null) {
+                (dao.getSubItemsOnce(existingTarget.id).maxOfOrNull { it.orderIndex } ?: -1L) + 1L
+            } else 0L
+
+            val newSubItems = mutableListOf<ExpenseSubItemEntity>()
+            var nextOrder = startingOrder
+
+            selected.forEach { exp ->
+                when (ExpenseKind.safeParse(exp.kind)) {
+                    ExpenseKind.SIMPLE -> {
+                        newSubItems += ExpenseSubItemEntity(
+                            id = newId("itm"),
+                            monthId = monthId,
+                            expenseId = finalGroupId,
+                            title = exp.title.trim().take(120),
+                            plannedAmount = exp.plannedAmount,
+                            paidAmount = exp.paidAmount,
+                            weekNumber = 0L,
+                            orderIndex = nextOrder++,
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                    }
+                    ExpenseKind.ITEMIZED -> {
+                        val children = dao.getSubItemsOnce(exp.id)
+                        children.forEach { child ->
+                            newSubItems += ExpenseSubItemEntity(
+                                id = newId("itm"),
+                                monthId = monthId,
+                                expenseId = finalGroupId,
+                                title = child.title.trim().take(120).ifEmpty { exp.title.trim().take(120) },
+                                plannedAmount = child.plannedAmount,
+                                paidAmount = child.paidAmount,
+                                weekNumber = 0L,
+                                orderIndex = nextOrder++,
+                                createdAt = now,
+                                updatedAt = now
+                            )
+                        }
+                    }
+                    ExpenseKind.AMOUNTS -> {
+                        val children = dao.getSubItemsOnce(exp.id)
+                        children.forEachIndexed { idx, child ->
+                            val label = "${exp.title.trim()} #${idx + 1}".take(120)
+                            newSubItems += ExpenseSubItemEntity(
+                                id = newId("itm"),
+                                monthId = monthId,
+                                expenseId = finalGroupId,
+                                title = label,
+                                plannedAmount = child.plannedAmount,
+                                paidAmount = child.paidAmount,
+                                weekNumber = 0L,
+                                orderIndex = nextOrder++,
+                                createdAt = now,
+                                updatedAt = now
+                            )
+                        }
+                    }
+                    ExpenseKind.WEEKLY -> Unit
+                }
+            }
+
+            if (newSubItems.isNotEmpty()) {
+                dao.insertSubItems(newSubItems)
+            }
+
+            selected.forEach { exp ->
+                dao.deleteExpenseById(exp.id)
+            }
+
+            val remainingExpenses = dao.getExpensesOnce(monthId)
+            remainingExpenses.forEachIndexed { index, entity ->
+                if (entity.orderIndex != index.toLong()) {
+                    dao.updateExpenseOrder(entity.id, index.toLong(), now)
+                }
+            }
+
+            recalculateExpenseAndMonthTotals(monthId, finalGroupId, now)
+            resultGroupId = finalGroupId
+        }
+
+        resultGroupId
+    }
+
     // ---- Sub-item CRUD (ITEMIZED & WEEKLY) ----
     suspend fun addSubItem(
         monthId: String,
@@ -389,10 +535,16 @@ class FinanceRepository(
         weekNumber: Int,
         nextOrderIndex: Long
     ): Result<Unit> = safeCall {
-        val cleanTitle = title.trim().take(120)
-        require(cleanTitle.isNotEmpty()) { "Введите наименование" }
+        val cleanTitle = if (kind == ExpenseKind.AMOUNTS) {
+            title.trim().take(120)
+        } else {
+            title.trim().take(120).also { require(it.isNotEmpty()) { "Введите наименование" } }
+        }
         val safePlanned = plannedAmount.coerceIn(0.0, 1_000_000_000.0)
-        val safePaid = if (kind == ExpenseKind.WEEKLY) safePlanned else paidAmount.coerceIn(0.0, 1_000_000_000.0)
+        val safePaid = when (kind) {
+            ExpenseKind.WEEKLY, ExpenseKind.AMOUNTS -> safePlanned
+            else -> paidAmount.coerceIn(0.0, 1_000_000_000.0)
+        }
         val safeWeek = if (kind == ExpenseKind.WEEKLY) weekNumber.coerceIn(1, 12) else 0
         val now = System.currentTimeMillis()
 
@@ -425,10 +577,16 @@ class FinanceRepository(
         paidAmount: Double,
         weekNumber: Int
     ): Result<Unit> = safeCall {
-        val cleanTitle = title.trim().take(120)
-        require(cleanTitle.isNotEmpty()) { "Введите наименование" }
+        val cleanTitle = if (kind == ExpenseKind.AMOUNTS) {
+            title.trim().take(120)
+        } else {
+            title.trim().take(120).also { require(it.isNotEmpty()) { "Введите наименование" } }
+        }
         val safePlanned = plannedAmount.coerceIn(0.0, 1_000_000_000.0)
-        val safePaid = if (kind == ExpenseKind.WEEKLY) safePlanned else paidAmount.coerceIn(0.0, 1_000_000_000.0)
+        val safePaid = when (kind) {
+            ExpenseKind.WEEKLY, ExpenseKind.AMOUNTS -> safePlanned
+            else -> paidAmount.coerceIn(0.0, 1_000_000_000.0)
+        }
         val safeWeek = if (kind == ExpenseKind.WEEKLY) weekNumber.coerceIn(1, 12) else 0
         val now = System.currentTimeMillis()
 
@@ -467,6 +625,10 @@ class FinanceRepository(
                 val planned = exp.weekCount * exp.weeklyBudget
                 val paid = dao.sumSubItemPlanned(expenseId)
                 dao.updateExpenseTotals(expenseId, planned, paid, now)
+            }
+            ExpenseKind.AMOUNTS -> {
+                val total = dao.sumSubItemPlanned(expenseId)
+                dao.updateExpenseTotals(expenseId, total, total, now)
             }
             ExpenseKind.SIMPLE -> Unit
         }

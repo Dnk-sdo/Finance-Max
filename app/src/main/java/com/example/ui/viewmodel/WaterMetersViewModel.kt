@@ -80,6 +80,13 @@ class WaterMetersViewModel(
         _selectedMonthId.value = id
     }
 
+    fun reloadConfigAndResetSelection() {
+        _selectedMonthId.value = null
+        viewModelScope.launch {
+            repository.loadConfig()
+        }
+    }
+
     fun notifyCopied(label: String, valueText: String) {
         _messages.tryEmit("Скопировано $label: $valueText")
     }

@@ -8,7 +8,8 @@ import kotlin.math.abs
 enum class ExpenseKind(val labelRu: String) {
     SIMPLE("Простой расход"),
     ITEMIZED("Группа (список покупок)"),
-    WEEKLY("Еженедельные расходы");
+    WEEKLY("Еженедельные расходы"),
+    AMOUNTS("Список сумм");
 
     companion object {
         fun safeParse(raw: String): ExpenseKind =

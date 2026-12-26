@@ -133,6 +133,9 @@ interface FinanceDao {
     @Query("SELECT * FROM expense_sub_items WHERE expenseId = :expenseId ORDER BY orderIndex ASC, createdAt ASC")
     fun observeSubItems(expenseId: String): Flow<List<ExpenseSubItemEntity>>
 
+    @Query("SELECT * FROM expense_sub_items WHERE expenseId = :expenseId ORDER BY orderIndex ASC, createdAt ASC")
+    suspend fun getSubItemsOnce(expenseId: String): List<ExpenseSubItemEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSubItem(item: ExpenseSubItemEntity)
 
@@ -176,5 +179,48 @@ interface FinanceDao {
 
     @Query("DELETE FROM water_meter_readings WHERE id = :readingId")
     suspend fun deleteMeterReadingById(readingId: String)
+
+    // Backup & restore helpers
+    @Query("SELECT * FROM app_meta ORDER BY `key` ASC")
+    suspend fun getAllMetaOnce(): List<AppMetaEntity>
+
+    @Query("SELECT * FROM months ORDER BY sortOrder ASC")
+    suspend fun getAllMonthsOnce(): List<MonthEntity>
+
+    @Query("SELECT * FROM incomes ORDER BY orderIndex ASC, createdAt ASC")
+    suspend fun getAllIncomesOnce(): List<IncomeEntity>
+
+    @Query("SELECT * FROM expenses ORDER BY orderIndex ASC, createdAt ASC")
+    suspend fun getAllExpensesOnce(): List<ExpenseEntity>
+
+    @Query("SELECT * FROM expense_sub_items ORDER BY orderIndex ASC, createdAt ASC")
+    suspend fun getAllSubItemsOnce(): List<ExpenseSubItemEntity>
+
+    @Query("SELECT * FROM water_meter_readings ORDER BY sortOrder ASC")
+    suspend fun getAllMeterReadingsOnce(): List<WaterMeterReadingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMetaList(items: List<AppMetaEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMonths(months: List<MonthEntity>)
+
+    @Query("DELETE FROM expense_sub_items")
+    suspend fun clearAllSubItems()
+
+    @Query("DELETE FROM expenses")
+    suspend fun clearAllExpenses()
+
+    @Query("DELETE FROM incomes")
+    suspend fun clearAllIncomes()
+
+    @Query("DELETE FROM months")
+    suspend fun clearAllMonths()
+
+    @Query("DELETE FROM water_meter_readings")
+    suspend fun clearAllMeterReadings()
+
+    @Query("DELETE FROM app_meta")
+    suspend fun clearAllMeta()
 }
 

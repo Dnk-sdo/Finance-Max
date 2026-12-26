@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material3.AlertDialog
@@ -269,6 +270,13 @@ fun ExpenseEditorDialog(
                         selected = selectedKind == ExpenseKind.WEEKLY,
                         onClick = { selectedKind = ExpenseKind.WEEKLY; error = null }
                     )
+                    ExpenseKindOption(
+                        icon = Icons.Rounded.Payments,
+                        title = "Список сумм",
+                        subtitle = "Только суммы, без названий и плана",
+                        selected = selectedKind == ExpenseKind.AMOUNTS,
+                        onClick = { selectedKind = ExpenseKind.AMOUNTS; error = null }
+                    )
                 }
 
                 OutlinedTextField(
@@ -279,6 +287,7 @@ fun ExpenseEditorDialog(
                             when (selectedKind) {
                                 ExpenseKind.ITEMIZED -> "Название группы (напр. Озон)"
                                 ExpenseKind.WEEKLY -> "Название (напр. Еженедельные)"
+                                ExpenseKind.AMOUNTS -> "Название группы (напр. Мелкие траты)"
                                 ExpenseKind.SIMPLE -> "Название статьи"
                             }
                         )
@@ -339,6 +348,21 @@ fun ExpenseEditorDialog(
                         ) {
                             Text(
                                 text = "После создания откроется отдельная таблица группы, где вы добавите товары, их плановую стоимость и оплаты.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    ExpenseKind.AMOUNTS -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "После создания откроется простой список сумм — без названий пунктов и плана. Все суммы автоматически суммируются.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(12.dp)
@@ -422,6 +446,9 @@ fun ExpenseEditorDialog(
                             }
                             ExpenseKind.ITEMIZED -> {
                                 onCreate(clean, ExpenseKind.ITEMIZED, 0.0, 0.0, 0, 0.0)
+                            }
+                            ExpenseKind.AMOUNTS -> {
+                                onCreate(clean, ExpenseKind.AMOUNTS, 0.0, 0.0, 0, 0.0)
                             }
                             ExpenseKind.WEEKLY -> {
                                 val wc = weekCountText.toIntOrNull()
@@ -832,6 +859,239 @@ fun GroupTitleDialog(
                 }
             ) {
                 Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
+}
+
+@Composable
+fun AmountEntryDialog(
+    existing: ExpenseSubItem?,
+    onDismiss: () -> Unit,
+    onSave: (amount: Double) -> Unit,
+    onDelete: (() -> Unit)? = null
+) {
+    var amountText by remember {
+        mutableStateOf(existing?.let { CurrencyFormat.formatEditable(it.paidAmount) } ?: "")
+    }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Добавить сумму" else "Редактировать сумму") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it; error = null },
+                    label = { Text("Сумма, ₽") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("amount_dialog_input")
+                )
+                if (error != null) {
+                    Text(
+                        text = error!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (onDelete != null) {
+                    OutlinedButton(
+                        onClick = onDelete,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Удалить сумму")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val raw = amountText.trim()
+                    val amt = if (raw.isEmpty()) null else CurrencyFormat.parseAmount(raw)
+                    if (amt == null || amt <= 0.0) {
+                        error = "Введите сумму больше 0"
+                    } else {
+                        onSave(amt)
+                    }
+                },
+                modifier = Modifier.testTag("save_amount_dialog_button")
+            ) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
+}
+
+@Composable
+fun MergeExpensesDialog(
+    selectedExpenses: List<ExpenseEntry>,
+    existingTargetGroups: List<ExpenseEntry>,
+    onDismiss: () -> Unit,
+    onConfirm: (newGroupTitle: String?, targetGroupId: String?) -> Unit
+) {
+    val canCreateNew = selectedExpenses.size >= 2
+    val canUseExisting = existingTargetGroups.isNotEmpty()
+    var useExisting by remember { mutableStateOf(!canCreateNew && canUseExisting) }
+    var newTitle by remember { mutableStateOf("") }
+    var selectedTargetId by remember { mutableStateOf(existingTargetGroups.firstOrNull()?.id) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val totalPlanned = selectedExpenses.sumOf { it.plannedAmount }
+    val totalPaid = selectedExpenses.sumOf { it.paidAmount }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Объединить в группу") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Выбрано статей: ${selectedExpenses.size}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "План: ${CurrencyFormat.formatRub(totalPlanned)} • Оплачено: ${CurrencyFormat.formatRub(totalPaid)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (canCreateNew && canUseExisting) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilterChip(
+                            selected = !useExisting,
+                            onClick = { useExisting = false; error = null },
+                            label = { Text("Новая группа", maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = useExisting,
+                            onClick = { useExisting = true; error = null },
+                            label = { Text("В существующую", maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (!useExisting) {
+                    OutlinedTextField(
+                        value = newTitle,
+                        onValueChange = { newTitle = it.take(120); error = null },
+                        label = { Text("Название новой группы") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("merge_group_title_input")
+                    )
+                } else {
+                    Text(
+                        text = "Выберите группу:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        existingTargetGroups.forEach { group ->
+                            val isSelected = group.id == selectedTargetId
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedTargetId = group.id; error = null }
+                                    .testTag("merge_target_group_${group.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = group.title,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (error != null) {
+                    Text(
+                        text = error!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (!useExisting) {
+                        val clean = newTitle.trim()
+                        if (clean.isEmpty()) {
+                            error = "Введите название группы"
+                        } else {
+                            onConfirm(clean, null)
+                        }
+                    } else {
+                        val target = selectedTargetId
+                        if (target.isNullOrBlank()) {
+                            error = "Выберите группу"
+                        } else {
+                            onConfirm(null, target)
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("confirm_merge_group_button")
+            ) {
+                Text("Объединить")
             }
         },
         dismissButton = {

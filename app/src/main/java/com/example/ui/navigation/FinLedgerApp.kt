@@ -1,5 +1,7 @@
 package com.example.ui.navigation
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +13,7 @@ import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.StackedBarChart
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,8 +37,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -50,21 +55,28 @@ import com.example.data.ExpenseKind
 import com.example.data.ExpenseSubItem
 import com.example.data.FinanceRepository
 import com.example.data.IncomeEntry
+import com.example.data.LocalBackupManager
 import com.example.data.MonthBudget
+import com.example.data.ParsedBackup
 import com.example.data.UiState
 import com.example.data.WaterMeterComputedRow
 import com.example.data.WaterMetersRepository
 import com.example.data.local.FinLedgerDatabase
 import com.example.ui.dialogs.AddMeterMonthDialog
+import com.example.ui.dialogs.AmountEntryDialog
 import com.example.ui.dialogs.ConfirmDeleteDialog
+import com.example.ui.dialogs.ConfirmRestoreBackupDialog
 import com.example.ui.dialogs.CreateMonthDialog
 import com.example.ui.dialogs.ExpenseEditorDialog
 import com.example.ui.dialogs.GroupTitleDialog
 import com.example.ui.dialogs.IncomeEditorDialog
+import com.example.ui.dialogs.LocalBackupDialog
+import com.example.ui.dialogs.MergeExpensesDialog
 import com.example.ui.dialogs.MeterSettingsDialog
 import com.example.ui.dialogs.SubItemEditorDialog
 import com.example.ui.dialogs.WeeklyConfigDialog
 import com.example.ui.dialogs.WeeklyPurchaseDialog
+import com.example.ui.screens.AmountsListGroupScreen
 import com.example.ui.screens.ItemizedGroupScreen
 import com.example.ui.screens.MonthDashboardScreen
 import com.example.ui.screens.SummaryScreen
@@ -72,6 +84,7 @@ import com.example.ui.screens.WaterMetersScreen
 import com.example.ui.screens.WeeklyGroupScreen
 import com.example.ui.viewmodel.FinanceViewModel
 import com.example.ui.viewmodel.WaterMetersViewModel
+import kotlinx.coroutines.launch
 
 private enum class MainTab { MONTH, SUMMARY, METERS }
 
@@ -146,9 +159,60 @@ fun FinLedgerApp() {
     var defaultWeeklyNumber by remember { mutableIntStateOf(1) }
     var showWeeklyConfigDialog by remember { mutableStateOf(false) }
 
+    var showAmountEntryDialog by remember { mutableStateOf(false) }
+    var editingAmountItem by remember { mutableStateOf<ExpenseSubItem?>(null) }
+
+    var pendingMergeExpenseIds by remember { mutableStateOf<List<String>?>(null) }
+
     var showAddMeterMonthDialog by remember { mutableStateOf(false) }
     var showMeterSettingsDialog by remember { mutableStateOf(false) }
     var pendingDeleteMeterRow by remember { mutableStateOf<WaterMeterComputedRow?>(null) }
+
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val backupManager = remember(context) {
+        val appContext = context.applicationContext
+        LocalBackupManager(appContext, FinLedgerDatabase.getInstance(appContext))
+    }
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var isBackupBusy by remember { mutableStateOf(false) }
+    var pendingRestoreBackup by remember { mutableStateOf<ParsedBackup?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            isBackupBusy = true
+            coroutineScope.launch {
+                val res = backupManager.exportToUri(uri)
+                isBackupBusy = false
+                res.onSuccess {
+                    showBackupDialog = false
+                    snackbarHostState.showSnackbar("Резервная копия сохранена")
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "Не удалось сохранить копию")
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            isBackupBusy = true
+            coroutineScope.launch {
+                val res = backupManager.readAndValidateBackup(uri)
+                isBackupBusy = false
+                res.onSuccess { parsed ->
+                    showBackupDialog = false
+                    pendingRestoreBackup = parsed
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "Не удалось прочитать файл копии")
+                }
+            }
+        }
+    }
 
     val existingMonths = (monthsState as? UiState.Success)?.data.orEmpty()
     val existingMeterRows = (meterReadingsState as? UiState.Success)?.data.orEmpty()
@@ -202,6 +266,31 @@ fun FinLedgerApp() {
                 )
             }
 
+            ExpenseKind.AMOUNTS -> {
+                AmountsListGroupScreen(
+                    monthTitle = month.title,
+                    expense = openExpense,
+                    subItemsState = subItemsState,
+                    onBack = { viewModel.closeExpenseDetail() },
+                    onEditGroupClick = { showGroupTitleDialog = true },
+                    onQuickAddAmount = { amount ->
+                        val nextOrder = (currentSubItems.maxOfOrNull { it.orderIndex } ?: -1L) + 1L
+                        viewModel.addAmountEntry(month.id, openExpense.id, amount, nextOrder)
+                    },
+                    onAddDialogClick = {
+                        editingAmountItem = null
+                        showAmountEntryDialog = true
+                    },
+                    onEditAmountClick = { item ->
+                        editingAmountItem = item
+                        showAmountEntryDialog = true
+                    },
+                    onDeleteAmountClick = { item ->
+                        viewModel.deleteAmountEntry(month.id, openExpense.id, item.id)
+                    }
+                )
+            }
+
             ExpenseKind.SIMPLE -> {
                 viewModel.closeExpenseDetail()
             }
@@ -235,6 +324,15 @@ fun FinLedgerApp() {
                                         contentDescription = "Настройки счётчиков"
                                     )
                                 }
+                            }
+                            IconButton(
+                                onClick = { showBackupDialog = true },
+                                modifier = Modifier.testTag("open_backup_dialog_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SettingsBackupRestore,
+                                    contentDescription = "Резервная копия"
+                                )
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -402,6 +500,9 @@ fun FinLedgerApp() {
                                 },
                                 onReorderExpenses = { orderedIds ->
                                     viewModel.reorderExpenses(orderedIds)
+                                },
+                                onMergeExpensesRequest = { selectedIds ->
+                                    pendingMergeExpenseIds = selectedIds
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -613,6 +714,54 @@ fun FinLedgerApp() {
         )
     }
 
+    if (showAmountEntryDialog && month != null && openExpense != null) {
+        val item = editingAmountItem
+        AmountEntryDialog(
+            existing = item,
+            onDismiss = { showAmountEntryDialog = false; editingAmountItem = null },
+            onSave = { amount ->
+                showAmountEntryDialog = false
+                editingAmountItem = null
+                if (item == null) {
+                    val nextOrder = (currentSubItems.maxOfOrNull { it.orderIndex } ?: -1L) + 1L
+                    viewModel.addAmountEntry(month.id, openExpense.id, amount, nextOrder)
+                } else {
+                    viewModel.updateAmountEntry(month.id, openExpense.id, item.id, amount)
+                }
+            },
+            onDelete = if (item != null) {
+                {
+                    showAmountEntryDialog = false
+                    editingAmountItem = null
+                    viewModel.deleteAmountEntry(month.id, openExpense.id, item.id)
+                }
+            } else null
+        )
+    }
+
+    pendingMergeExpenseIds?.let { selectedIds ->
+        if (month != null) {
+            val selectedExpenses = currentExpenses.filter { it.id in selectedIds }
+            val existingTargets = currentExpenses.filter {
+                it.expenseKind == ExpenseKind.ITEMIZED && it.id !in selectedIds
+            }
+            MergeExpensesDialog(
+                selectedExpenses = selectedExpenses,
+                existingTargetGroups = existingTargets,
+                onDismiss = { pendingMergeExpenseIds = null },
+                onConfirm = { newTitle, targetGroupId ->
+                    pendingMergeExpenseIds = null
+                    viewModel.mergeExpensesIntoGroup(
+                        monthId = month.id,
+                        expenseIds = selectedIds,
+                        newGroupTitle = newTitle,
+                        targetGroupId = targetGroupId
+                    )
+                }
+            )
+        }
+    }
+
     if (showAddMeterMonthDialog) {
         AddMeterMonthDialog(
             existingRows = existingMeterRows,
@@ -644,6 +793,41 @@ fun FinLedgerApp() {
             onConfirm = {
                 pendingDeleteMeterRow = null
                 metersViewModel.deleteReading(target.reading.id)
+            }
+        )
+    }
+
+    if (showBackupDialog) {
+        LocalBackupDialog(
+            monthsCount = existingMonths.size,
+            meterReadingsCount = existingMeterRows.size,
+            isBusy = isBackupBusy,
+            onExportClick = {
+                exportBackupLauncher.launch(backupManager.suggestedFileName())
+            },
+            onImportClick = {
+                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onDismiss = { showBackupDialog = false }
+        )
+    }
+
+    pendingRestoreBackup?.let { backup ->
+        ConfirmRestoreBackupDialog(
+            summary = backup.summary,
+            onDismiss = { pendingRestoreBackup = null },
+            onConfirm = {
+                pendingRestoreBackup = null
+                coroutineScope.launch {
+                    val res = backupManager.restoreBackup(backup)
+                    res.onSuccess {
+                        viewModel.resetSelection()
+                        metersViewModel.reloadConfigAndResetSelection()
+                        snackbarHostState.showSnackbar("Данные успешно восстановлены")
+                    }.onFailure { err ->
+                        snackbarHostState.showSnackbar(err.message ?: "Не удалось восстановить данные")
+                    }
+                }
             }
         )
     }

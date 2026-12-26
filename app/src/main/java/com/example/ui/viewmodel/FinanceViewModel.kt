@@ -147,6 +147,11 @@ class FinanceViewModel(
         _activeExpenseId.value = null
     }
 
+    fun resetSelection() {
+        _activeExpenseId.value = null
+        _selectedMonthId.value = null
+    }
+
     fun createMonth(year: Int, monthNumber: Int, copyFromMonthId: String?) {
         runMutation {
             repository.createMonth(year, monthNumber, copyFromMonthId)
@@ -273,6 +278,31 @@ class FinanceViewModel(
         }
     }
 
+    fun mergeExpensesIntoGroup(
+        monthId: String,
+        expenseIds: List<String>,
+        newGroupTitle: String?,
+        targetGroupId: String?,
+        onSuccess: (() -> Unit)? = null
+    ) {
+        runMutation {
+            repository.mergeExpensesIntoGroup(
+                monthId = monthId,
+                expenseIds = expenseIds,
+                newGroupTitle = newGroupTitle,
+                targetGroupId = targetGroupId
+            ).onSuccess {
+                onSuccess?.invoke()
+                val msg = if (!targetGroupId.isNullOrBlank()) {
+                    "Статьи добавлены в группу"
+                } else {
+                    "Создана группа «${newGroupTitle?.trim().orEmpty()}»"
+                }
+                _messages.tryEmit(msg)
+            }
+        }
+    }
+
     fun addSubItem(
         monthId: String,
         expenseId: String,
@@ -326,6 +356,43 @@ class FinanceViewModel(
         runMutation {
             repository.deleteSubItem(monthId, expenseId, itemId)
                 .onSuccess { _messages.tryEmit("Пункт удалён") }
+        }
+    }
+
+    fun addAmountEntry(monthId: String, expenseId: String, amount: Double, nextOrder: Long) {
+        runMutation {
+            repository.addSubItem(
+                monthId = monthId,
+                expenseId = expenseId,
+                kind = ExpenseKind.AMOUNTS,
+                title = "",
+                plannedAmount = amount,
+                paidAmount = amount,
+                weekNumber = 0,
+                nextOrderIndex = nextOrder
+            ).onSuccess { _messages.tryEmit("Сумма добавлена") }
+        }
+    }
+
+    fun updateAmountEntry(monthId: String, expenseId: String, itemId: String, amount: Double) {
+        runMutation {
+            repository.updateSubItem(
+                monthId = monthId,
+                expenseId = expenseId,
+                itemId = itemId,
+                kind = ExpenseKind.AMOUNTS,
+                title = "",
+                plannedAmount = amount,
+                paidAmount = amount,
+                weekNumber = 0
+            ).onSuccess { _messages.tryEmit("Сумма обновлена") }
+        }
+    }
+
+    fun deleteAmountEntry(monthId: String, expenseId: String, itemId: String) {
+        runMutation {
+            repository.deleteSubItem(monthId, expenseId, itemId)
+                .onSuccess { _messages.tryEmit("Сумма удалена") }
         }
     }
 
