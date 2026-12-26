@@ -52,6 +52,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -512,15 +513,12 @@ fun MonthDashboardScreen(
                                             zebra = index % 2 == 1,
                                             subItemsCount = subItems.size,
                                             isExpanded = isExpanded,
-                                            onClick = {
-                                                if (isGroup) {
-                                                    expandedGroupIds = if (isExpanded) {
-                                                        expandedGroupIds - exp.id
-                                                    } else {
-                                                        expandedGroupIds + exp.id
-                                                    }
+                                            onClick = { onExpenseClick(exp) },
+                                            onToggleExpand = {
+                                                expandedGroupIds = if (isExpanded) {
+                                                    expandedGroupIds - exp.id
                                                 } else {
-                                                    onExpenseClick(exp)
+                                                    expandedGroupIds + exp.id
                                                 }
                                             }
                                         )
@@ -851,7 +849,8 @@ private fun ExpenseLedgerRow(
     zebra: Boolean,
     subItemsCount: Int,
     isExpanded: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onToggleExpand: () -> Unit
 ) {
     val ledger = LocalLedgerColors.current
     val kind = expense.expenseKind
@@ -877,7 +876,12 @@ private fun ExpenseLedgerRow(
             .fillMaxWidth()
             .background(rowBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .padding(
+                start = 14.dp,
+                end = 14.dp,
+                top = if (isGroup) 10.dp else 12.dp,
+                bottom = if (isGroup) 2.dp else 12.dp
+            )
             .testTag("expense_row_${expense.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -916,26 +920,49 @@ private fun ExpenseLedgerRow(
                 )
             }
             if (isGroup) {
-                Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val countSuffix = if (subItemsCount > 0) " ($subItemsCount)" else ""
-                    Text(
-                        text = when (kind) {
-                            ExpenseKind.ITEMIZED -> "Список группы$countSuffix"
-                            ExpenseKind.AMOUNTS -> "Список сумм$countSuffix"
-                            else -> "${expense.weekCount} нед. × ${CurrencyFormat.formatCompact(expense.weeklyBudget)}$countSuffix"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = if (isExpanded) "Свернуть группу" else "Раскрыть группу",
-                        tint = MaterialTheme.colorScheme.primary,
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleExpand)
+                        .testTag("toggle_expand_group_${expense.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .size(16.dp)
-                            .rotate(arrowRotation)
-                    )
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isExpanded) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        val countSuffix = if (subItemsCount > 0) " ($subItemsCount)" else ""
+                        Text(
+                            text = when (kind) {
+                                ExpenseKind.ITEMIZED -> "Список группы$countSuffix"
+                                ExpenseKind.AMOUNTS -> "Список сумм$countSuffix"
+                                else -> "${expense.weekCount} нед. × ${CurrencyFormat.formatCompact(expense.weeklyBudget)}$countSuffix"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (isExpanded) "Свернуть группу" else "Раскрыть группу",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(arrowRotation)
+                        )
+                    }
                 }
             }
         }
