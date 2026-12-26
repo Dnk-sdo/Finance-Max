@@ -126,6 +126,27 @@ class FinanceViewModel(
             initialValue = UiState.Loading
         )
 
+    val monthSubItemsByExpense: StateFlow<Map<String, List<ExpenseSubItem>>> =
+        activeMonth
+            .flatMapLatest { month ->
+                if (month == null) {
+                    flowOf(emptyMap())
+                } else {
+                    repository.observeMonthSubItems(month.id)
+                        .map { list -> list.groupBy { it.expenseId } }
+                        .catch { error ->
+                            if (error is CancellationException) throw error
+                            Log.w(TAG, "Stream error: month sub-items", error)
+                            emit(emptyMap())
+                        }
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = emptyMap()
+            )
+
     private fun <T> Flow<T>.toUiStateFlow(fallbackMessage: String): Flow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
@@ -356,6 +377,13 @@ class FinanceViewModel(
         runMutation {
             repository.deleteSubItem(monthId, expenseId, itemId)
                 .onSuccess { _messages.tryEmit("Пункт удалён") }
+        }
+    }
+
+    fun extractSubItemToExpense(monthId: String, expenseId: String, itemId: String) {
+        runMutation {
+            repository.extractSubItemToExpense(monthId, expenseId, itemId)
+                .onSuccess { _messages.tryEmit("Пункт вынесен в общий список") }
         }
     }
 

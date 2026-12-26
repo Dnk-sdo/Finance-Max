@@ -136,6 +136,9 @@ interface FinanceDao {
     @Query("SELECT * FROM expense_sub_items WHERE expenseId = :expenseId ORDER BY orderIndex ASC, createdAt ASC")
     suspend fun getSubItemsOnce(expenseId: String): List<ExpenseSubItemEntity>
 
+    @Query("SELECT * FROM expense_sub_items WHERE monthId = :monthId ORDER BY orderIndex ASC, createdAt ASC")
+    fun observeMonthSubItems(monthId: String): Flow<List<ExpenseSubItemEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSubItem(item: ExpenseSubItemEntity)
 

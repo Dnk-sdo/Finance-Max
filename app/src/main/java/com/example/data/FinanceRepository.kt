@@ -31,6 +31,9 @@ class FinanceRepository(
     fun observeSubItems(expenseId: String): Flow<List<ExpenseSubItem>> =
         dao.observeSubItems(expenseId).map { list -> list.map { it.toDomain() } }
 
+    fun observeMonthSubItems(monthId: String): Flow<List<ExpenseSubItem>> =
+        dao.observeMonthSubItems(monthId).map { list -> list.map { it.toDomain() } }
+
     // ---- One-time local sample seeding ----
     suspend fun ensureInitialSampleSeeded(): Result<String?> = safeCall {
         val seeded = dao.getMeta(KEY_SAMPLE_SEEDED)
@@ -606,6 +609,63 @@ class FinanceRepository(
             dao.deleteSubItemById(itemId)
             recalculateExpenseAndMonthTotals(monthId, expenseId, now)
         }
+    }
+
+    suspend fun extractSubItemToExpense(
+        monthId: String,
+        expenseId: String,
+        itemId: String
+    ): Result<String> = safeCall {
+        val now = System.currentTimeMillis()
+        var newExpenseId = ""
+        db.withTransaction {
+            val group = dao.getExpenseById(expenseId)
+                ?: throw IllegalStateException("Группа не найдена")
+            val item = dao.getSubItemsOnce(expenseId).firstOrNull { it.id == itemId }
+                ?: throw IllegalStateException("Пункт не найден")
+            val groupKind = ExpenseKind.safeParse(group.kind)
+
+            val extractedTitle = item.title.trim().take(120).ifEmpty {
+                group.title.trim().take(120).ifEmpty { "Расход" }
+            }
+            val extractedPlanned = item.plannedAmount.coerceIn(0.0, 1_000_000_000.0)
+            val extractedPaid = when (groupKind) {
+                ExpenseKind.WEEKLY, ExpenseKind.AMOUNTS -> extractedPlanned
+                else -> item.paidAmount.coerceIn(0.0, 1_000_000_000.0)
+            }
+
+            val allExpenses = dao.getExpensesOnce(monthId).toMutableList()
+            val groupIndex = allExpenses.indexOfFirst { it.id == expenseId }
+            val createdId = newId("exp")
+            val newEntity = ExpenseEntity(
+                id = createdId,
+                monthId = monthId,
+                title = extractedTitle,
+                kind = ExpenseKind.SIMPLE.name,
+                plannedAmount = extractedPlanned,
+                paidAmount = extractedPaid,
+                weekCount = 0L,
+                weeklyBudget = 0.0,
+                orderIndex = if (groupIndex >= 0) groupIndex + 1L else allExpenses.size.toLong(),
+                createdAt = now,
+                updatedAt = now
+            )
+
+            dao.deleteSubItemById(itemId)
+            dao.insertExpense(newEntity)
+
+            val insertAt = if (groupIndex >= 0) groupIndex + 1 else allExpenses.size
+            allExpenses.add(insertAt, newEntity)
+            allExpenses.forEachIndexed { idx, entity ->
+                if (entity.orderIndex != idx.toLong()) {
+                    dao.updateExpenseOrder(entity.id, idx.toLong(), now)
+                }
+            }
+
+            recalculateExpenseAndMonthTotals(monthId, expenseId, now)
+            newExpenseId = createdId
+        }
+        newExpenseId
     }
 
     // ---- Rollup helpers ----

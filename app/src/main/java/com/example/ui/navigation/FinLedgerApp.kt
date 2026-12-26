@@ -121,6 +121,7 @@ fun FinLedgerApp() {
     val expensesState by viewModel.expensesState.collectAsStateWithLifecycle()
     val activeExpense by viewModel.activeExpense.collectAsStateWithLifecycle()
     val subItemsState by viewModel.subItemsState.collectAsStateWithLifecycle()
+    val monthSubItemsByExpense by viewModel.monthSubItemsByExpense.collectAsStateWithLifecycle()
 
     val meterReadingsState by metersViewModel.readingsState.collectAsStateWithLifecycle()
     val activeMeterRow by metersViewModel.activeRow.collectAsStateWithLifecycle()
@@ -163,6 +164,7 @@ fun FinLedgerApp() {
     var editingAmountItem by remember { mutableStateOf<ExpenseSubItem?>(null) }
 
     var pendingMergeExpenseIds by remember { mutableStateOf<List<String>?>(null) }
+    var inlineTargetExpense by remember { mutableStateOf<ExpenseEntry?>(null) }
 
     var showAddMeterMonthDialog by remember { mutableStateOf(false) }
     var showMeterSettingsDialog by remember { mutableStateOf(false) }
@@ -475,6 +477,7 @@ fun FinLedgerApp() {
                                 activeMonth = month,
                                 incomesState = incomesState,
                                 expensesState = expensesState,
+                                monthSubItemsByExpense = monthSubItemsByExpense,
                                 onSelectMonth = { viewModel.selectMonth(it) },
                                 onCreateMonthClick = { showCreateMonthDialog = true },
                                 onDeleteMonthClick = { pendingDeleteMonth = it },
@@ -496,6 +499,47 @@ fun FinLedgerApp() {
                                         showExpenseDialog = true
                                     } else {
                                         viewModel.openExpenseDetail(exp.id)
+                                    }
+                                },
+                                onOpenGroupDetail = { exp ->
+                                    viewModel.openExpenseDetail(exp.id)
+                                },
+                                onAddInlineSubItem = { exp ->
+                                    inlineTargetExpense = exp
+                                    when (exp.expenseKind) {
+                                        ExpenseKind.ITEMIZED -> {
+                                            editingSubItem = null
+                                            showSubItemDialog = true
+                                        }
+                                        ExpenseKind.WEEKLY -> {
+                                            defaultWeeklyNumber = 1
+                                            editingWeeklyItem = null
+                                            showWeeklyPurchaseDialog = true
+                                        }
+                                        ExpenseKind.AMOUNTS -> {
+                                            editingAmountItem = null
+                                            showAmountEntryDialog = true
+                                        }
+                                        ExpenseKind.SIMPLE -> Unit
+                                    }
+                                },
+                                onEditInlineSubItem = { exp, item ->
+                                    inlineTargetExpense = exp
+                                    when (exp.expenseKind) {
+                                        ExpenseKind.ITEMIZED -> {
+                                            editingSubItem = item
+                                            showSubItemDialog = true
+                                        }
+                                        ExpenseKind.WEEKLY -> {
+                                            defaultWeeklyNumber = item.weekNumber.toInt().coerceAtLeast(1)
+                                            editingWeeklyItem = item
+                                            showWeeklyPurchaseDialog = true
+                                        }
+                                        ExpenseKind.AMOUNTS -> {
+                                            editingAmountItem = item
+                                            showAmountEntryDialog = true
+                                        }
+                                        ExpenseKind.SIMPLE -> Unit
                                     }
                                 },
                                 onReorderExpenses = { orderedIds ->
@@ -632,26 +676,43 @@ fun FinLedgerApp() {
         )
     }
 
-    if (showSubItemDialog && month != null && openExpense != null) {
+    val subItemDialogExpense = openExpense ?: inlineTargetExpense
+    val subItemDialogItems = if (openExpense != null) {
+        currentSubItems
+    } else {
+        monthSubItemsByExpense[inlineTargetExpense?.id].orEmpty()
+    }
+
+    if (showSubItemDialog && month != null && subItemDialogExpense != null) {
         val item = editingSubItem
         SubItemEditorDialog(
             existing = item,
-            onDismiss = { showSubItemDialog = false; editingSubItem = null },
+            onDismiss = { showSubItemDialog = false; editingSubItem = null; inlineTargetExpense = null },
             onSave = { title, planned, paid ->
                 showSubItemDialog = false
                 editingSubItem = null
+                inlineTargetExpense = null
                 if (item == null) {
-                    val nextOrder = (currentSubItems.maxOfOrNull { it.orderIndex } ?: -1L) + 1L
-                    viewModel.addSubItem(month.id, openExpense.id, ExpenseKind.ITEMIZED, title, planned, paid, 0, nextOrder)
+                    val nextOrder = (subItemDialogItems.maxOfOrNull { it.orderIndex } ?: -1L) + 1L
+                    viewModel.addSubItem(month.id, subItemDialogExpense.id, ExpenseKind.ITEMIZED, title, planned, paid, 0, nextOrder)
                 } else {
-                    viewModel.updateSubItem(month.id, openExpense.id, item.id, ExpenseKind.ITEMIZED, title, planned, paid, 0)
+                    viewModel.updateSubItem(month.id, subItemDialogExpense.id, item.id, ExpenseKind.ITEMIZED, title, planned, paid, 0)
                 }
             },
+            onExtractFromGroup = if (item != null) {
+                {
+                    showSubItemDialog = false
+                    editingSubItem = null
+                    inlineTargetExpense = null
+                    viewModel.extractSubItemToExpense(month.id, subItemDialogExpense.id, item.id)
+                }
+            } else null,
             onDelete = if (item != null) {
                 {
                     showSubItemDialog = false
                     editingSubItem = null
-                    viewModel.deleteSubItem(month.id, openExpense.id, item.id)
+                    inlineTargetExpense = null
+                    viewModel.deleteSubItem(month.id, subItemDialogExpense.id, item.id)
                 }
             } else null
         )
@@ -672,28 +733,38 @@ fun FinLedgerApp() {
         )
     }
 
-    if (showWeeklyPurchaseDialog && month != null && openExpense != null) {
+    if (showWeeklyPurchaseDialog && month != null && subItemDialogExpense != null) {
         val item = editingWeeklyItem
         WeeklyPurchaseDialog(
             existing = item,
-            weekCount = openExpense.weekCount.toInt().coerceIn(1, 12),
+            weekCount = subItemDialogExpense.weekCount.toInt().coerceIn(1, 12),
             defaultWeek = defaultWeeklyNumber,
-            onDismiss = { showWeeklyPurchaseDialog = false; editingWeeklyItem = null },
+            onDismiss = { showWeeklyPurchaseDialog = false; editingWeeklyItem = null; inlineTargetExpense = null },
             onSave = { title, amount, wk ->
                 showWeeklyPurchaseDialog = false
                 editingWeeklyItem = null
+                inlineTargetExpense = null
                 if (item == null) {
-                    val nextOrder = (currentSubItems.maxOfOrNull { it.orderIndex } ?: -1L) + 1L
-                    viewModel.addSubItem(month.id, openExpense.id, ExpenseKind.WEEKLY, title, amount, amount, wk, nextOrder)
+                    val nextOrder = (subItemDialogItems.maxOfOrNull { it.orderIndex } ?: -1L) + 1L
+                    viewModel.addSubItem(month.id, subItemDialogExpense.id, ExpenseKind.WEEKLY, title, amount, amount, wk, nextOrder)
                 } else {
-                    viewModel.updateSubItem(month.id, openExpense.id, item.id, ExpenseKind.WEEKLY, title, amount, amount, wk)
+                    viewModel.updateSubItem(month.id, subItemDialogExpense.id, item.id, ExpenseKind.WEEKLY, title, amount, amount, wk)
                 }
             },
+            onExtractFromGroup = if (item != null) {
+                {
+                    showWeeklyPurchaseDialog = false
+                    editingWeeklyItem = null
+                    inlineTargetExpense = null
+                    viewModel.extractSubItemToExpense(month.id, subItemDialogExpense.id, item.id)
+                }
+            } else null,
             onDelete = if (item != null) {
                 {
                     showWeeklyPurchaseDialog = false
                     editingWeeklyItem = null
-                    viewModel.deleteSubItem(month.id, openExpense.id, item.id)
+                    inlineTargetExpense = null
+                    viewModel.deleteSubItem(month.id, subItemDialogExpense.id, item.id)
                 }
             } else null
         )
@@ -714,26 +785,36 @@ fun FinLedgerApp() {
         )
     }
 
-    if (showAmountEntryDialog && month != null && openExpense != null) {
+    if (showAmountEntryDialog && month != null && subItemDialogExpense != null) {
         val item = editingAmountItem
         AmountEntryDialog(
             existing = item,
-            onDismiss = { showAmountEntryDialog = false; editingAmountItem = null },
+            onDismiss = { showAmountEntryDialog = false; editingAmountItem = null; inlineTargetExpense = null },
             onSave = { amount ->
                 showAmountEntryDialog = false
                 editingAmountItem = null
+                inlineTargetExpense = null
                 if (item == null) {
-                    val nextOrder = (currentSubItems.maxOfOrNull { it.orderIndex } ?: -1L) + 1L
-                    viewModel.addAmountEntry(month.id, openExpense.id, amount, nextOrder)
+                    val nextOrder = (subItemDialogItems.maxOfOrNull { it.orderIndex } ?: -1L) + 1L
+                    viewModel.addAmountEntry(month.id, subItemDialogExpense.id, amount, nextOrder)
                 } else {
-                    viewModel.updateAmountEntry(month.id, openExpense.id, item.id, amount)
+                    viewModel.updateAmountEntry(month.id, subItemDialogExpense.id, item.id, amount)
                 }
             },
+            onExtractFromGroup = if (item != null) {
+                {
+                    showAmountEntryDialog = false
+                    editingAmountItem = null
+                    inlineTargetExpense = null
+                    viewModel.extractSubItemToExpense(month.id, subItemDialogExpense.id, item.id)
+                }
+            } else null,
             onDelete = if (item != null) {
                 {
                     showAmountEntryDialog = false
                     editingAmountItem = null
-                    viewModel.deleteAmountEntry(month.id, openExpense.id, item.id)
+                    inlineTargetExpense = null
+                    viewModel.deleteAmountEntry(month.id, subItemDialogExpense.id, item.id)
                 }
             } else null
         )

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -537,6 +538,7 @@ fun SubItemEditorDialog(
     existing: ExpenseSubItem?,
     onDismiss: () -> Unit,
     onSave: (title: String, planned: Double, paid: Double) -> Unit,
+    onExtractFromGroup: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     var title by remember { mutableStateOf(existing?.title ?: "") }
@@ -548,7 +550,10 @@ fun SubItemEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "Новый пункт группы" else "Редактировать пункт") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it.take(120); error = null },
@@ -599,6 +604,18 @@ fun SubItemEditorDialog(
                 if (error != null) {
                     Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
+                if (onExtractFromGroup != null) {
+                    OutlinedButton(
+                        onClick = onExtractFromGroup,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("extract_subitem_button")
+                    ) {
+                        Icon(Icons.Rounded.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Вытащить из группы")
+                    }
+                }
                 if (onDelete != null) {
                     OutlinedButton(
                         onClick = onDelete,
@@ -643,6 +660,7 @@ fun WeeklyPurchaseDialog(
     defaultWeek: Int,
     onDismiss: () -> Unit,
     onSave: (title: String, amount: Double, weekNumber: Int) -> Unit,
+    onExtractFromGroup: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     var title by remember { mutableStateOf(existing?.title ?: "") }
@@ -654,7 +672,10 @@ fun WeeklyPurchaseDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "Новая покупка" else "Редактировать покупку") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = "Неделя",
                     style = MaterialTheme.typography.labelLarge,
@@ -690,6 +711,18 @@ fun WeeklyPurchaseDialog(
                 )
                 if (error != null) {
                     Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (onExtractFromGroup != null) {
+                    OutlinedButton(
+                        onClick = onExtractFromGroup,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("extract_weekly_item_button")
+                    ) {
+                        Icon(Icons.Rounded.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Вытащить из группы")
+                    }
                 }
                 if (onDelete != null) {
                     OutlinedButton(
@@ -872,6 +905,7 @@ fun AmountEntryDialog(
     existing: ExpenseSubItem?,
     onDismiss: () -> Unit,
     onSave: (amount: Double) -> Unit,
+    onExtractFromGroup: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     var amountText by remember {
@@ -883,7 +917,10 @@ fun AmountEntryDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "Добавить сумму" else "Редактировать сумму") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it; error = null },
@@ -900,6 +937,18 @@ fun AmountEntryDialog(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
+                }
+                if (onExtractFromGroup != null) {
+                    OutlinedButton(
+                        onClick = onExtractFromGroup,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("extract_amount_item_button")
+                    ) {
+                        Icon(Icons.Rounded.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Вытащить из группы")
+                    }
                 }
                 if (onDelete != null) {
                     OutlinedButton(

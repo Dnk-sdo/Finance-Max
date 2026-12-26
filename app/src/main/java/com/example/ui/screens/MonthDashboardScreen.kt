@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -61,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,6 +80,7 @@ import androidx.compose.ui.zIndex
 import com.example.data.CurrencyFormat
 import com.example.data.ExpenseEntry
 import com.example.data.ExpenseKind
+import com.example.data.ExpenseSubItem
 import com.example.data.IncomeEntry
 import com.example.data.MonthBudget
 import com.example.data.UiState
@@ -89,6 +95,7 @@ fun MonthDashboardScreen(
     activeMonth: MonthBudget?,
     incomesState: UiState<List<IncomeEntry>>,
     expensesState: UiState<List<ExpenseEntry>>,
+    monthSubItemsByExpense: Map<String, List<ExpenseSubItem>>,
     onSelectMonth: (String) -> Unit,
     onCreateMonthClick: () -> Unit,
     onDeleteMonthClick: (MonthBudget) -> Unit,
@@ -96,6 +103,9 @@ fun MonthDashboardScreen(
     onEditIncomeClick: (IncomeEntry) -> Unit,
     onAddExpenseClick: () -> Unit,
     onExpenseClick: (ExpenseEntry) -> Unit,
+    onOpenGroupDetail: (ExpenseEntry) -> Unit,
+    onAddInlineSubItem: (ExpenseEntry) -> Unit,
+    onEditInlineSubItem: (ExpenseEntry, ExpenseSubItem) -> Unit,
     onReorderExpenses: (List<String>) -> Unit,
     onMergeExpensesRequest: (selectedIds: List<String>) -> Unit,
     modifier: Modifier = Modifier
@@ -105,6 +115,7 @@ fun MonthDashboardScreen(
     var isReorderMode by remember(activeMonth?.id) { mutableStateOf(false) }
     var isMergeMode by remember(activeMonth?.id) { mutableStateOf(false) }
     var selectedForMerge by remember(activeMonth?.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var expandedGroupIds by remember(activeMonth?.id) { mutableStateOf<Set<String>>(emptySet()) }
 
     when (monthsState) {
         is UiState.Loading -> {
@@ -492,11 +503,42 @@ fun MonthDashboardScreen(
                                     }
                                 } else {
                                     expenses.forEachIndexed { index, exp ->
+                                        val isGroup = exp.expenseKind != ExpenseKind.SIMPLE
+                                        val isExpanded = isGroup && exp.id in expandedGroupIds
+                                        val subItems = if (isGroup) monthSubItemsByExpense[exp.id].orEmpty() else emptyList()
+
                                         ExpenseLedgerRow(
                                             expense = exp,
                                             zebra = index % 2 == 1,
-                                            onClick = { onExpenseClick(exp) }
+                                            subItemsCount = subItems.size,
+                                            isExpanded = isExpanded,
+                                            onClick = {
+                                                if (isGroup) {
+                                                    expandedGroupIds = if (isExpanded) {
+                                                        expandedGroupIds - exp.id
+                                                    } else {
+                                                        expandedGroupIds + exp.id
+                                                    }
+                                                } else {
+                                                    onExpenseClick(exp)
+                                                }
+                                            }
                                         )
+                                        if (isGroup) {
+                                            AnimatedVisibility(
+                                                visible = isExpanded,
+                                                enter = expandVertically(),
+                                                exit = shrinkVertically()
+                                            ) {
+                                                ExpandedGroupSubItems(
+                                                    expense = exp,
+                                                    subItems = subItems,
+                                                    onSubItemClick = { item -> onEditInlineSubItem(exp, item) },
+                                                    onAddClick = { onAddInlineSubItem(exp) },
+                                                    onOpenGroupClick = { onOpenGroupDetail(exp) }
+                                                )
+                                            }
+                                        }
                                         if (index < expenses.lastIndex) {
                                             HorizontalDivider(
                                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
@@ -807,18 +849,28 @@ fun MonthDashboardScreen(
 private fun ExpenseLedgerRow(
     expense: ExpenseEntry,
     zebra: Boolean,
+    subItemsCount: Int,
+    isExpanded: Boolean,
     onClick: () -> Unit
 ) {
     val ledger = LocalLedgerColors.current
     val kind = expense.expenseKind
     val isGroup = kind != ExpenseKind.SIMPLE
-    val rowBg = if (zebra) ledger.tableZebraRow else MaterialTheme.colorScheme.surface
+    val rowBg = when {
+        isExpanded -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+        zebra -> ledger.tableZebraRow
+        else -> MaterialTheme.colorScheme.surface
+    }
     val remaining = expense.remainingAmount
     val remColor = when {
         remaining < 0 -> MaterialTheme.colorScheme.error
         remaining == 0.0 && expense.plannedAmount > 0 -> ledger.positive
         else -> MaterialTheme.colorScheme.onSurface
     }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        label = "group_expand_arrow"
+    )
 
     Row(
         modifier = Modifier
@@ -866,20 +918,23 @@ private fun ExpenseLedgerRow(
             if (isGroup) {
                 Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val countSuffix = if (subItemsCount > 0) " ($subItemsCount)" else ""
                     Text(
                         text = when (kind) {
-                            ExpenseKind.ITEMIZED -> "Список группы"
-                            ExpenseKind.AMOUNTS -> "Список сумм"
-                            else -> "${expense.weekCount} нед. × ${CurrencyFormat.formatCompact(expense.weeklyBudget)}"
+                            ExpenseKind.ITEMIZED -> "Список группы$countSuffix"
+                            ExpenseKind.AMOUNTS -> "Список сумм$countSuffix"
+                            else -> "${expense.weekCount} нед. × ${CurrencyFormat.formatCompact(expense.weeklyBudget)}$countSuffix"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (isExpanded) "Свернуть группу" else "Раскрыть группу",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier
+                            .size(16.dp)
+                            .rotate(arrowRotation)
                     )
                 }
             }
@@ -911,6 +966,143 @@ private fun ExpenseLedgerRow(
             maxLines = 1,
             modifier = Modifier.weight(0.95f)
         )
+    }
+}
+
+@Composable
+private fun ExpandedGroupSubItems(
+    expense: ExpenseEntry,
+    subItems: List<ExpenseSubItem>,
+    onSubItemClick: (ExpenseSubItem) -> Unit,
+    onAddClick: () -> Unit,
+    onOpenGroupClick: () -> Unit
+) {
+    val ledger = LocalLedgerColors.current
+    val kind = expense.expenseKind
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        if (subItems.isEmpty()) {
+            Text(
+                text = "В группе пока нет пунктов",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 26.dp, end = 14.dp, top = 10.dp, bottom = 6.dp)
+            )
+        } else {
+            subItems.forEachIndexed { idx, item ->
+                val label = when (kind) {
+                    ExpenseKind.AMOUNTS -> "Сумма №${idx + 1}"
+                    ExpenseKind.WEEKLY -> if (item.weekNumber > 0) "Нед. ${item.weekNumber} • ${item.title}" else item.title
+                    else -> item.title
+                }
+                val rem = item.remainingAmount
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSubItemClick(item) }
+                        .padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 9.dp)
+                        .testTag("inline_subitem_${item.id}"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1.7f).padding(end = 6.dp)
+                    )
+                    Text(
+                        text = if (kind == ExpenseKind.ITEMIZED) CurrencyFormat.formatCompact(item.plannedAmount) else "—",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.95f)
+                    )
+                    Text(
+                        text = CurrencyFormat.formatCompact(item.paidAmount),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = if (item.paidAmount > 0) FontWeight.Medium else FontWeight.Normal
+                        ),
+                        color = if (item.paidAmount > 0) ledger.positive else MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.95f)
+                    )
+                    Text(
+                        text = if (kind == ExpenseKind.ITEMIZED) CurrencyFormat.formatCompact(rem) else "—",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            kind != ExpenseKind.ITEMIZED -> MaterialTheme.colorScheme.onSurfaceVariant
+                            rem < 0 -> MaterialTheme.colorScheme.error
+                            rem == 0.0 && item.plannedAmount > 0 -> ledger.positive
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.95f)
+                    )
+                }
+                if (idx < subItems.lastIndex) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.padding(start = 26.dp, end = 14.dp)
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(
+                onClick = onAddClick,
+                modifier = Modifier.testTag("inline_add_subitem_${expense.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (kind == ExpenseKind.AMOUNTS) "Добавить сумму" else "Добавить пункт",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+            TextButton(
+                onClick = onOpenGroupClick,
+                modifier = Modifier.testTag("inline_open_group_${expense.id}")
+            ) {
+                Text(
+                    text = "Открыть группу",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }
 
